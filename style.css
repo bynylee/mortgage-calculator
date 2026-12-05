@@ -155,7 +155,10 @@ label > span {
 input[type="number"],
 input[type="date"],
 input.money {
+  display: block;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 12px 14px;
   font: inherit;
   font-size: 1rem;
@@ -165,6 +168,15 @@ input.money {
   border-radius: 10px;
   transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
+/* iOS Safari: date 입력칸이 고유 최소 너비 때문에 칸 밖으로 넘치는 문제 방지 */
+.grid > label { min-width: 0; }
+input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 48px;
+  text-align: right;
+}
+input[type="date"]::-webkit-date-and-time-value { text-align: right; }
 input.money, input[type="number"] { text-align: right; font-variant-numeric: tabular-nums; }
 input:hover { border-color: var(--subtle); }
 input:focus {
