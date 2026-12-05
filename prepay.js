@@ -35,14 +35,7 @@ function parseDate(s) {
   return new Date(y, m - 1, d);
 }
 
-/** 기준일 이후 첫 납입일. 기준일이 납입일이면 그날 납입은 끝난 것으로 본다. */
-function nextPaymentDate(base, payDay) {
-  const y = base.getFullYear();
-  const m = base.getMonth() + (base.getDate() >= payDay ? 1 : 0);
-  return makePayDate(y, m, payDay);
-}
-
-/** 월말을 넘기지 않는 납입일 생성 (예: 31일 → 2월 28일) */
+/** 월말을 넘기지 않는 약정 납입일 생성 (예: 31일 → 2월 28일) */
 function makePayDate(y, m, payDay) {
   const last = new Date(y, m + 1, 0).getDate();
   return new Date(y, m, Math.min(payDay, last));
@@ -52,11 +45,47 @@ function addMonths(date, n, payDay) {
   return makePayDate(date.getFullYear(), date.getMonth() + n, payDay);
 }
 
+/** 약정 납입일 → 실제 출금일 (주말·공휴일이면 다음 영업일) */
+function debitDate(due) {
+  return nextBusinessDay(due);
+}
+
+/**
+ * 기준일 이후 첫 약정 납입일.
+ * 실제 출금일이 기준일 이하이면 이미 납입한 것으로 본다.
+ * (예: 12/5(토) 납입분은 12/7(월)에 출금되므로 12/5~12/6 기준이면 아직 미납)
+ */
+function nextPaymentDate(base, payDay) {
+  let due = makePayDate(base.getFullYear(), base.getMonth() - 1, payDay);
+  while (debitDate(due) <= base) due = addMonths(due, 1, payDay);
+  return due;
+}
+
 /** 기준일 다음 납입일부터 만기일까지 남은 회차 */
 function remainingMonths(base, maturity) {
   const next = nextPaymentDate(base, maturity.getDate());
   const diff = (maturity.getFullYear() - next.getFullYear()) * 12 + (maturity.getMonth() - next.getMonth());
   return { months: diff + 1, next };
+}
+
+/**
+ * 잔액 기준일(asOf)의 잔액에서, 기준일(base)까지 실제로 출금된 정기 납입을 반영한 잔액.
+ * 원리금균등 상환을 가정한다.
+ */
+function rollBalance(balance, r, asOf, base, maturity) {
+  const payDay = maturity.getDate();
+  const { months, next } = remainingMonths(asOf, maturity);
+  const payment = annuityPayment(balance, r, months);
+  const paid = [];
+  let due = next;
+  while (paid.length < months && debitDate(due) <= base && balance > 0.5) {
+    const interest = balance * r;
+    const principal = Math.min(payment - interest, balance);
+    balance -= principal;
+    paid.push({ due, debit: debitDate(due), payment: principal + interest, principal, interest, balance });
+    due = addMonths(due, 1, payDay);
+  }
+  return { balance, paid };
 }
 
 /** 중도상환수수료: 상환액 × 수수료율 × (3년 중 남은 일수 / 3년 일수) */
@@ -107,6 +136,13 @@ function simulatePrepay({ balance, rate, months, amount, mode, fee }) {
 const fmtDate = (d) =>
   `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
 
+/** 약정일 → 실제 출금일 표시. 연기된 경우 약정일을 함께 표기 */
+function fmtDebit(due) {
+  const d = debitDate(due);
+  if (d.getTime() === due.getTime()) return fmtDate(d);
+  return `${fmtDate(d)} <small class="shifted">(${due.getMonth() + 1}/${due.getDate()} 휴일)</small>`;
+}
+
 const signed = (n, unit = '원') => {
   const v = Math.round(n);
   if (v === 0) return '-';
@@ -144,7 +180,8 @@ function toISO(d) {
 }
 
 function runPrepay() {
-  const balance = money('pp-balance');
+  const inputBalance = money('pp-balance');
+  const asOf = parseDate($('pp-balance-date').value);
   const rate = Number($('pp-rate').value);
   const original = money('pp-original');
   const start = parseDate($('pp-start').value);
@@ -156,12 +193,20 @@ function runPrepay() {
 
   const err = $('pp-error');
   let msg = '';
-  if (!(balance > 0)) msg = '현재 대출 잔액을 입력해주세요.';
+  if (!(inputBalance > 0)) msg = '대출 잔액을 입력해주세요.';
   else if (!(rate >= 0)) msg = '이자율을 올바르게 입력해주세요.';
   else if (!maturity || !base) msg = '만기일과 중도상환일을 입력해주세요.';
   else if (base >= maturity) msg = '중도상환일은 만기일보다 앞서야 합니다.';
+  else if (asOf && asOf > base) msg = '잔액 기준일은 중도상환일과 같거나 앞서야 합니다.';
+  else if (asOf && asOf >= maturity) msg = '잔액 기준일은 만기일보다 앞서야 합니다.';
   else if (!(amount > 0)) msg = '중도상환 금액을 입력해주세요.';
-  else if (amount > balance) msg = '중도상환 금액이 대출 잔액보다 큽니다.';
+
+  // 잔액 기준일 이후 중도상환일까지 빠져나간 정기 납입 반영
+  const roll = !msg && asOf
+    ? rollBalance(inputBalance, rate / 100 / 12, asOf, base, maturity)
+    : { balance: inputBalance, paid: [] };
+  const balance = roll.balance;
+  if (!msg && amount > balance) msg = '중도상환 금액이 중도상환일 기준 대출 잔액보다 큽니다.';
 
   if (msg) {
     err.textContent = msg;
@@ -177,9 +222,29 @@ function runPrepay() {
   const res = simulatePrepay({ balance, rate, months, amount, mode, fee });
 
   // 상태 요약
-  let status = `다음 납입일 ${fmtDate(next)} · 남은 회차 ${monthsText(months)}`;
+  const nextDebit = debitDate(next);
+  let status = `다음 출금일 ${fmtDebit(next)} · 남은 회차 ${monthsText(months)}`;
   if (original > 0) status += ` · 상환 진행률 ${(((original - balance) / original) * 100).toFixed(1)}%`;
-  $('pp-status').textContent = status;
+  $('pp-status').innerHTML = status;
+
+  // 잔액 자동 반영 안내
+  const rolled = $('pp-rolled');
+  if (roll.paid.length) {
+    const last = roll.paid[roll.paid.length - 1];
+    rolled.innerHTML =
+      `잔액 기준일(${fmtDate(asOf)}) 이후 정기 납입 <b>${roll.paid.length}회</b>(마지막 출금 ${fmtDate(last.debit)})를 반영해 ` +
+      `중도상환일 잔액을 <b>${won(balance)}</b>으로 계산했습니다. (원금 ${won(inputBalance - balance)} 감소)`;
+  } else {
+    rolled.innerHTML = asOf
+      ? `잔액 기준일(${fmtDate(asOf)}) 이후 중도상환일까지 출금된 정기 납입이 없어 입력한 잔액을 그대로 사용합니다.`
+      : '';
+  }
+  rolled.hidden = !rolled.innerHTML;
+
+  const warnYear = Math.max(base.getFullYear(), nextDebit.getFullYear());
+  $('pp-holiday-warn').hidden = warnYear <= HOLIDAY_LAST_YEAR;
+  $('pp-holiday-warn').textContent =
+    `※ 공휴일 데이터는 ${HOLIDAY_LAST_YEAR}년까지만 들어 있습니다. 이후 출금일은 주말만 반영됩니다.`;
 
   const newMaturity = res.newMonths > 0 ? addMonths(next, res.newMonths - 1, payDay) : base;
 
@@ -227,7 +292,7 @@ function runPrepay() {
   $('pp-schedule').innerHTML = res.schedule
     .map(
       (row) =>
-        `<tr><td>${row.month}</td><td>${fmtDate(addMonths(next, row.month - 1, payDay))}</td>` +
+        `<tr><td>${row.month}</td><td>${fmtDebit(addMonths(next, row.month - 1, payDay))}</td>` +
         `<td>${won(row.payment)}</td><td>${won(row.principal)}</td><td>${won(row.interest)}</td><td>${won(row.balance)}</td></tr>`
     )
     .join('');
@@ -247,12 +312,33 @@ document.querySelectorAll('.tab').forEach((btn) => {
   });
 });
 
+// 입력값 저장/복원 (다음 방문 때 잔액 기준일 이후 납입이 자동 반영됨)
+const PP_FIELDS = ['pp-balance', 'pp-balance-date', 'pp-rate', 'pp-original', 'pp-start', 'pp-maturity', 'pp-amount', 'pp-fee'];
+const PP_KEY = 'prepay-inputs-v1';
+
+function saveInputs() {
+  const data = Object.fromEntries(PP_FIELDS.map((id) => [id, $(id).value]));
+  data.mode = document.querySelector('input[name="pp-mode"]:checked').value;
+  try { localStorage.setItem(PP_KEY, JSON.stringify(data)); } catch (_) { /* 저장 불가 환경 무시 */ }
+}
+
+function loadInputs() {
+  let data;
+  try { data = JSON.parse(localStorage.getItem(PP_KEY) || 'null'); } catch (_) { data = null; }
+  if (!data) return;
+  PP_FIELDS.forEach((id) => { if (data[id] != null) $(id).value = data[id]; });
+  const radio = document.querySelector(`input[name="pp-mode"][value="${data.mode}"]`);
+  if (radio) radio.checked = true;
+}
+
+loadInputs();
 $('pp-date').value = toISO(new Date());
 document.querySelectorAll('#prepay-form input.money').forEach((el) => el.addEventListener('input', updateHints));
 updateHints();
 
 $('prepay-form').addEventListener('submit', (e) => {
   e.preventDefault();
+  saveInputs();
   runPrepay();
 });
 runPrepay();

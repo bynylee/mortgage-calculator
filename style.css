@@ -230,6 +230,7 @@ button[type="submit"] {
 button[type="submit"]:hover { box-shadow: 0 8px 22px rgba(37, 99, 235, 0.38); }
 button[type="submit"]:active { transform: translateY(1px); }
 
+.hint-static { display: block; margin-top: 6px; font-size: 0.75rem; color: var(--muted); text-align: right; }
 .error { color: var(--error); margin: 16px 0 0; font-weight: 500; }
 
 /* ---------- Results ---------- */
@@ -242,6 +243,9 @@ button[type="submit"]:active { transform: translateY(1px); }
   font-size: 0.9rem;
   font-weight: 500;
 }
+.status.rolled { background: transparent; border: 1px solid var(--accent-soft); color: inherit; font-weight: 400; }
+.status.warn { background: transparent; color: var(--error); font-weight: 400; }
+.shifted { color: var(--muted); font-size: 0.78em; }
 
 .summary {
   display: grid;

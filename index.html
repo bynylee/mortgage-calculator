@@ -29,9 +29,14 @@
         <h2>현재 대출 정보</h2>
         <div class="grid">
           <label>
-            <span>현재 대출 잔액 (원)</span>
+            <span>대출 잔액 (원)</span>
             <input type="text" inputmode="numeric" class="money" id="pp-balance" value="433,086,594" required>
             <small class="hint" data-for="pp-balance"></small>
+          </label>
+          <label>
+            <span>잔액 기준일</span>
+            <input type="date" id="pp-balance-date" value="2026-12-05">
+            <small class="hint-static">이 날짜 이후 출금된 정기 납입은 자동 차감</small>
           </label>
           <label>
             <span>연 이자율 (%)</span>
@@ -81,6 +86,8 @@
 
       <section id="pp-result" hidden>
         <p id="pp-status" class="status"></p>
+        <p id="pp-rolled" class="status rolled" hidden></p>
+        <p id="pp-holiday-warn" class="status warn" hidden></p>
 
         <div class="summary">
           <div class="stat"><span>상환 후 월 납입액</span><strong id="pp-new-payment"></strong><em id="pp-new-payment-diff"></em></div>
@@ -119,14 +126,16 @@
           <h2>상환 후 월별 스케줄</h2>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>회차</th><th>납입일</th><th>상환액</th><th>원금</th><th>이자</th><th>잔액</th></tr></thead>
+              <thead><tr><th>회차</th><th>출금일</th><th>상환액</th><th>원금</th><th>이자</th><th>잔액</th></tr></thead>
               <tbody id="pp-schedule"></tbody>
             </table>
           </div>
         </div>
 
         <p class="note">
-          ※ 중도상환일에 그 달 정기 납입을 마친 직후 상환한다고 가정했습니다. 이자는 월 단위(연 이자율 ÷ 12)로 계산합니다.
+          ※ 정기 납입은 약정일(만기일과 같은 날)이 주말·공휴일이면 다음 영업일에 출금되는 것으로 계산합니다.
+          잔액 기준일 이후 중도상환일까지 출금된 정기 납입은 원리금균등 기준으로 잔액에서 자동 차감하며, 입력값은 이 브라우저에 저장됩니다.
+          중도상환일에 정기 출금이 있으면 출금 직후 상환한다고 가정했습니다. 이자는 월 단위(연 이자율 ÷ 12)로 계산합니다.
           은행은 일할 이자와 원 단위 절사를 적용하므로 실제 금액과 소폭 차이가 날 수 있습니다.
           중도상환수수료는 "상환액 × 수수료율 × 3년 중 남은 일수 ÷ 3년"으로 계산합니다(대출 시작 3년 이후 면제).
         </p>
@@ -187,6 +196,7 @@
       </section>
     </section>
   </main>
+  <script src="holidays.js"></script>
   <script src="app.js"></script>
   <script src="prepay.js"></script>
 </body>
